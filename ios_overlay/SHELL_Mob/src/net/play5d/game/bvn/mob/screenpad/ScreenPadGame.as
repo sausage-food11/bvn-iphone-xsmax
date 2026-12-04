@@ -1,0 +1,515 @@
+/*
+ * Copyright (C) 2021-2026, 5DPLAY Game Studio
+ * Licensed under GNU General Public License v3.0 (GPL-3.0)
+ * Patched for iPhone XS Max (2688x1242 @3x) Safe Area (Notch + Home Indicator)
+ */
+
+package net.play5d.game.bvn.mob.screenpad {
+import flash.display.Bitmap;
+import flash.display.Sprite;
+import flash.display.Stage;
+import flash.events.EventDispatcher;
+import flash.events.TouchEvent;
+import flash.geom.Point;
+import flash.geom.Rectangle;
+
+import net.play5d.game.bvn.ctrler.game_ctrls.GameCtrl;
+import net.play5d.game.bvn.data.fighter.FighterActionState;
+import net.play5d.game.bvn.fighter.FighterMain;
+import net.play5d.game.bvn.mob.GameInterfaceManager;
+import net.play5d.game.bvn.mob.RootSprite;
+import net.play5d.game.bvn.mob.events.ScreenPadEvent;
+import net.play5d.game.bvn.mob.input.ScreenPadInput;
+import net.play5d.game.bvn.mob.ios.IOSDeviceSafeArea;
+import net.play5d.game.bvn.utils.GameLogger;
+import net.play5d.kyo.utils.KyoDisplayUtils;
+
+public class ScreenPadGame extends EventDispatcher {
+
+    public function ScreenPadGame(stage:Stage) {
+        super();
+        _stage = stage;
+        build();
+    }
+    public var inputters:Vector.<ScreenPadInput>;
+    public var menuInputter:ScreenPadInput;
+    public var isShowing:Boolean;
+    private var _arrow:ScreenPadArrow;
+    private var _stage:Stage;
+    private var _downCache:Object = {};
+    private var W:Number;
+    private var H:Number;
+    private var _btns:Vector.<ScreenPadBtnBase>;
+    private var _autoHideSpecial:Boolean;
+    private var _autoHideSuperSkill:Boolean;
+    private var _autoHideBankai:Boolean;
+    private var _editingBtn:ScreenPadBtnBase;
+    private var _editingBtnDownPos:Point;
+    private var _editingStageDownPos:Point;
+    private var _editStageView:Sprite;
+
+    public function onPause():void {
+        _downCache = {};
+    }
+
+    public function onResume():void {
+    }
+
+    public function getBtns():Vector.<ScreenPadBtnBase> {
+        return _btns;
+    }
+
+    public function reBuild():void {
+        try {
+            for (var i:int = 0; i < _btns.length; i++) {
+                _stage.removeChild(_btns[i].display);
+                _btns[i].onRemove();
+            }
+        }
+        catch (e:Error) {
+        }
+        build();
+    }
+
+    public function show():void {
+        isShowing = true;
+        for (var i:int = 0; i < _btns.length; i++) {
+            _stage.addChild(_btns[i].display);
+            _btns[i].onAdd();
+        }
+    }
+
+    public function hide():void {
+        isShowing = false;
+        try {
+            for (var i:int = 0; i < _btns.length; i++) {
+                _stage.removeChild(_btns[i].display);
+                _btns[i].onRemove();
+            }
+        }
+        catch (e:Error) {
+        }
+
+        for each (var p:ScreenPadInput in inputters) {
+            p.clear();
+        }
+    }
+
+    public function render():void {
+        var fighter:FighterMain = GameCtrl.I.gameRunData.p1FighterGroup.currentFighter;
+        if (!fighter) {
+            return;
+        }
+
+        try {
+            if (_autoHideSuperSkill) {
+                setBtnVisible('superSkill', fighter.qi >= 100);
+            }
+            if (_autoHideSpecial) {
+                setBtnVisible('special', specialEnabled(fighter));
+            }
+            if (_autoHideBankai) {
+                setBtnVisible('bankai', fighter.qi >= 300 && fighter.hasBankai());
+            }
+        }
+        catch (e:Error) {
+            GameLogger.error('input', 'ScreenPadGame.render ' + e);
+        }
+
+        renderTouch();
+    }
+
+    public function getEditingBtn():ScreenPadBtnBase {
+        return _editingBtn;
+    }
+
+    public function showEditMode():void {
+        isShowing = true;
+
+        for (var i:int = 0; i < _btns.length; i++) {
+            _stage.addChild(_btns[i].display);
+        }
+
+        for each (var b:ScreenPadBtnBase in _btns) {
+            b.display.alpha = 1;
+        }
+
+        RootSprite.STAGE.addEventListener(TouchEvent.TOUCH_BEGIN, btnTouchEditHandler);
+        RootSprite.STAGE.addEventListener(TouchEvent.TOUCH_MOVE, btnTouchEditHandler);
+        RootSprite.STAGE.addEventListener(TouchEvent.TOUCH_END, btnTouchEditHandler);
+
+        _editStageView               = new Sprite();
+        _editStageView.mouseChildren = false;
+        _editStageView.mouseEnabled  = false;
+        RootSprite.STAGE.addChild(_editStageView);
+    }
+
+    public function getBtnPosData():Object {
+        var o:Object = {};
+        for each (var i:ScreenPadBtnBase in _btns) {
+            o[i.keyId] = i.getPosData();
+        }
+
+        return o;
+    }
+
+    public function destroy():void {
+        isShowing = false;
+
+        RootSprite.STAGE.removeEventListener(TouchEvent.TOUCH_BEGIN, btnTouchEditHandler);
+        RootSprite.STAGE.removeEventListener(TouchEvent.TOUCH_MOVE, btnTouchEditHandler);
+        RootSprite.STAGE.removeEventListener(TouchEvent.TOUCH_END, btnTouchEditHandler);
+
+        if (_editStageView) {
+            try {
+                _editStageView.parent.removeChild(_editStageView);
+            }
+            catch (e:Error) {
+                GameLogger.error('input', String(e));
+            }
+            _editStageView = null;
+        }
+
+        if (_btns) {
+            for each (var i:ScreenPadBtnBase in _btns) {
+                try {
+                    i.display.removeEventListener(TouchEvent.TOUCH_BEGIN, btnTouchEditHandler);
+                    i.display.parent.removeChild(i.display);
+                    i.onRemove();
+                    i.display.bitmapData.dispose();
+                }
+                catch (e:Error) {
+                    GameLogger.error('input', String(e));
+                }
+            }
+            _btns = null;
+        }
+    }
+
+    private function build():void {
+        W     = RootSprite.FULL_SCREEN_SIZE.x;
+        H     = RootSprite.FULL_SCREEN_SIZE.y;
+        _btns = new Vector.<ScreenPadBtnBase>();
+
+        _autoHideSuperSkill = GameInterfaceManager.config.screenPadConfig.superSkillAutoHide;
+        _autoHideSpecial    = GameInterfaceManager.config.screenPadConfig.specialAutoHide;
+        _autoHideBankai     = GameInterfaceManager.config.screenPadConfig.bankaiAutoHide;
+
+        var safeX:Number = IOSDeviceSafeArea.horizontalMarginCm();
+        var safeB:Number = IOSDeviceSafeArea.bottomMarginCm();
+        var safeT:Number = IOSDeviceSafeArea.topMarginCm();
+
+        // D-Pad 4 hướng + trượt chéo, dịch vào vùng an toàn tránh tai thỏ & thanh Home Indicator
+        _arrow = addArrow(
+            ['up', 'down', 'left', 'right'],
+            ScreenPadAsset.arrow,
+            0.25 + safeX,
+            0,
+            0,
+            0.22 + safeB,
+            0.5
+        );
+
+        switch (GameInterfaceManager.config.screenPadConfig.joyMode) {
+        case 0:
+            addBtnMode1(safeX, safeB, safeT);
+            break;
+        case 1:
+            addBtnMode2(safeX, safeB, safeT);
+            break;
+        }
+
+        var pause:ScreenPadBtn = addBtn('back', ScreenPadAsset.pause, 0, 0.15 + safeT, 0, 0, 0.45, 0.85);
+        pause.display.x        = (W - pause.display.width) / 2;
+
+        var config:Object = GameInterfaceManager.config.screenPadConfig.joySet;
+        if (config) {
+            setBtnByConfig(config);
+        }
+
+        initBtns();
+    }
+
+    private function setBtnByConfig(config:Object):void {
+        for each (var i:ScreenPadBtnBase in _btns) {
+            var data:Object = config[i.keyId];
+            if (!data) {
+                continue;
+            }
+
+            if (data.scale != undefined) {
+                i.setScale(data.scale);
+            }
+            if (data.x != undefined) {
+                i.display.x = data.x;
+            }
+            if (data.y != undefined) {
+                i.display.y = data.y;
+            }
+        }
+    }
+
+    /** Bố cục TYPE 1 (Hình vòng cung Arcade cổ điển) đã cộng Safe Area cho iPhone XS Max */
+    private function addBtnMode1(safeX:Number, safeB:Number, safeT:Number):void {
+        addBtn('jump', ScreenPadAsset.jump, 0, 0, 0.15 + safeX, 0.12 + safeB, 0.15);
+        addBtn('attack', ScreenPadAsset.attack, 0, 0, 1.85 + safeX, 0.18 + safeB, 0.2);
+        addBtn('skill', ScreenPadAsset.skill, 0, 0, 1.35 + safeX, 1.42 + safeB, 0.2);
+        addBtn('dash', ScreenPadAsset.dash, 0, 0, 0.15 + safeX, 1.82 + safeB, 0.2);
+
+        addBtn('superSkill', ScreenPadAsset.spskill, 0, 0, 0.25 + safeX, 3.35 + safeB, 0.3, 0.75);
+        addBtn('special', ScreenPadAsset.special, 0.25 + safeX, 0, 0, 3.25 + safeB, 0.3, 0.75);
+
+        addBtn('bankai', ScreenPadAsset.wanjie, 0.25 + safeX, 0.5 + safeT, 0, 0, 0.3, 0.75);
+    }
+
+    /** Bố cục TYPE 2 (Hình kim cương Console) đã cộng Safe Area cho iPhone XS Max */
+    private function addBtnMode2(safeX:Number, safeB:Number, safeT:Number):void {
+        addBtn('attack', ScreenPadAsset.attack, 0, 0, 2.15 + safeX, 1.0 + safeB, 0.15);
+        addBtn('jump', ScreenPadAsset.jump2, 0, 0, 1.15 + safeX, 0.12 + safeB, 0.15);
+        addBtn('dash', ScreenPadAsset.dash, 0, 0, 0.15 + safeX, 1.0 + safeB, 0.15);
+        addBtn('skill', ScreenPadAsset.skill, 0, 0, 1.15 + safeX, 1.9 + safeB, 0.15);
+
+        addBtn('superSkill', ScreenPadAsset.spskill, 0, 0, 0.25 + safeX, 3.35 + safeB, 0.3, 0.75);
+        addBtn('special', ScreenPadAsset.special, 0, 0, 2.35 + safeX, 3.35 + safeB, 0.3, 0.75);
+
+        addBtn('bankai', ScreenPadAsset.wanjie, 0.2 + safeX, 0, 0, 3.35 + safeB, 0.3, 0.75);
+    }
+
+    private function addArrow(
+        keyIds:Array,
+        asset:String,
+        left:Number    = 0,
+        top:Number     = 0,
+        right:Number   = 0,
+        bottom:Number  = 0,
+        areaAdd:Number = 0
+    ):ScreenPadArrow {
+        var size:Point = new Point();
+        size.x         = KyoDisplayUtils.cm2pixel(3.00);
+
+        var arrow:ScreenPadArrow = ScreenPadUtils.getArrow(asset, size);
+        arrow.moveAble           = true;
+        arrow.keyId              = 'arrow';
+        arrow.setKeyIds(keyIds[0], keyIds[1], keyIds[2], keyIds[3]);
+        arrow.areaAdd = KyoDisplayUtils.cm2pixel(areaAdd);
+
+        if (left != 0) {
+            arrow.display.x = KyoDisplayUtils.cm2pixel(left);
+        }
+        if (top != 0) {
+            arrow.display.y = KyoDisplayUtils.cm2pixel(top);
+        }
+        if (right != 0) {
+            arrow.display.x = W - arrow.display.width - KyoDisplayUtils.cm2pixel(right);
+        }
+        if (bottom != 0) {
+            arrow.display.y = H - arrow.display.height - KyoDisplayUtils.cm2pixel(bottom);
+        }
+
+        _btns.push(arrow);
+
+        return arrow;
+    }
+
+    private function addBtn(
+        keyId:String,
+        asset:String,
+        left:Number    = 0,
+        top:Number     = 0,
+        right:Number   = 0,
+        bottom:Number  = 0,
+        areaAdd:Number = 0,
+        btnSize:Number = 1.10
+    ):ScreenPadBtn {
+        var size:Point = new Point();
+        size.x         = KyoDisplayUtils.cm2pixel(btnSize);
+
+        var btn:ScreenPadBtn = ScreenPadUtils.getButton(asset, size);
+        btn.moveAble         = true;
+        btn.keyId            = keyId;
+        btn.areaAdd          = KyoDisplayUtils.cm2pixel(areaAdd);
+
+        if (left != 0) {
+            btn.display.x = KyoDisplayUtils.cm2pixel(left);
+        }
+        if (top != 0) {
+            btn.display.y = KyoDisplayUtils.cm2pixel(top);
+        }
+        if (right != 0) {
+            btn.display.x = W - btn.display.width - KyoDisplayUtils.cm2pixel(right);
+        }
+        if (bottom != 0) {
+            btn.display.y = H - btn.display.height - KyoDisplayUtils.cm2pixel(bottom);
+        }
+
+        _btns.push(btn);
+
+        return btn;
+    }
+
+    private function initBtns():void {
+        for each (var i:ScreenPadBtnBase in _btns) {
+            i.initArea();
+        }
+    }
+
+    private function specialEnabled(fighter:FighterMain):Boolean {
+        if (fighter.actionState == FighterActionState.HURT_ING) {
+            return fighter.qi >= 100 && fighter.hasEnergy(50);
+        }
+
+        return fighter.fzqi == fighter.fzqiMax;
+    }
+
+    private function setBtnVisible(key:String, visible:Boolean):void {
+        for (var i:int = 0; i < _btns.length; i++) {
+            if (_btns[i].keyId == key) {
+                _btns[i].setVisible(visible);
+                return;
+            }
+        }
+    }
+
+    private function renderTouch():void {
+        for (var i:int = 0; i < _btns.length; i++) {
+            var btn:ScreenPadBtnBase = _btns[i];
+            var isDown:Boolean       = false;
+
+            btn.touchUP();
+            setInputterDown(btn.keyId, false);
+
+            for (var j:String in _downCache) {
+                var cache:Object  = _downCache[j];
+                var touchX:Number = cache.x;
+                var touchY:Number = cache.y;
+
+                if (!btn.checkArea(touchX, touchY)) {
+                    continue;
+                }
+
+                isDown = true;
+                btn.touchDown(touchX, touchY);
+
+                if (btn == _arrow) {
+                    _arrow.touchMove(touchX, touchY);
+                }
+            }
+
+            if (btn == _arrow) {
+                if (isDown) {
+                    setInputterDown(_arrow.keyId, true);
+                    setInputterDown(_arrow.getNotDownKeyIds(), false);
+                }
+                else {
+                    _arrow.clearKey();
+                    setInputterDown(_arrow.getAllKeyIds(), false);
+                }
+            }
+            else {
+                setInputterDown(btn.keyId, isDown);
+            }
+        }
+    }
+
+    private function setInputterDown(key:Object, down:Boolean):void {
+        if (key == null) {
+            return;
+        }
+
+        if (menuInputter) {
+            switch (key) {
+            case 'attack':
+            case 'jump':
+                menuInputter.setDown('select', down);
+                break;
+            case 'back':
+                menuInputter.setDown('back', down);
+                break;
+            }
+        }
+
+        var il:int = inputters.length;
+        for (var i:int = 0; i < il; i++) {
+            var t:ScreenPadInput = inputters[i];
+            if (key is String) {
+                t.setDown(key as String, down);
+            }
+            if (key is Array) {
+                var ks:Array = key as Array;
+                var kl:int   = ks.length;
+                for (var j:int = 0; j < kl; j++) {
+                    t.setDown(ks[j], down);
+                }
+            }
+        }
+    }
+
+    private function updateEditRect():void {
+        if (!_editStageView) {
+            return;
+        }
+
+        _editStageView.graphics.clear();
+
+        if (_editingBtn) {
+            _editStageView.graphics.lineStyle(2, 0x00FFFF, 1);
+            _editStageView.graphics.drawRect(
+                _editingBtn.display.x,
+                _editingBtn.display.y,
+                _editingBtn.display.width,
+                _editingBtn.display.height
+            );
+            _editStageView.graphics.endFill();
+        }
+    }
+
+    public function touchHandler(e:TouchEvent):void {
+        var touchId:int   = e.touchPointID;
+        var touchX:Number = e.stageX;
+        var touchY:Number = e.stageY;
+
+        switch (e.type) {
+        case TouchEvent.TOUCH_BEGIN:
+        case TouchEvent.TOUCH_MOVE:
+            _downCache[touchId] = {x: touchX, y: touchY};
+            break;
+        case TouchEvent.TOUCH_END:
+            delete _downCache[touchId];
+            break;
+        }
+    }
+
+    private function btnTouchEditHandler(e:TouchEvent):void {
+        switch (e.type) {
+        case TouchEvent.TOUCH_BEGIN:
+            for each (var b:ScreenPadBtnBase in _btns) {
+                if (b.checkArea(e.stageX, e.stageY)) {
+                    _editingBtn          = b;
+                    _editingBtnDownPos   = new Point(b.display.x, b.display.y);
+                    _editingStageDownPos = new Point(e.stageX, e.stageY);
+                    updateEditRect();
+                    return;
+                }
+            }
+            break;
+        case TouchEvent.TOUCH_END:
+            if (_editingBtn) {
+                _editingBtn.initArea();
+                _editingBtnDownPos   = null;
+                _editingStageDownPos = null;
+                updateEditRect();
+                dispatchEvent(new ScreenPadEvent(ScreenPadEvent.CUSTOM_SELECT, _editingBtn));
+            }
+            break;
+        case TouchEvent.TOUCH_MOVE:
+            if (_editingBtn && _editingBtnDownPos && _editingStageDownPos) {
+                _editingBtn.display.x = _editingBtnDownPos.x + (e.stageX - _editingStageDownPos.x);
+                _editingBtn.display.y = _editingBtnDownPos.y + (e.stageY - _editingStageDownPos.y);
+                updateEditRect();
+                dispatchEvent(new ScreenPadEvent(ScreenPadEvent.CUSTOM_MOVING, _editingBtn));
+            }
+            break;
+        }
+    }
+}
+}

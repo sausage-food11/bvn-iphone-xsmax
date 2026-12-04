@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<application xmlns="http://ns.adobe.com/air/application/51.0">
+    <!--
+        Bleach vs Naruto (5DPLAY v3.7) — iOS / iPhone XS Max Descriptor
+        Dành cho Harman AIR SDK 51.0.1.1 + Tự ký bằng Apple ID miễn phí (Sideloadly / SideStore / AltStore)
+    -->
+    <id>net.play5d.game.bvn.ios.xsmax</id>
+    <filename>BleachVsNaruto</filename>
+    <name>Bleach vs Naruto</name>
+    <versionNumber>3.7.0</versionNumber>
+    <versionLabel>3.7.0</versionLabel>
+
+    <initialWindow>
+        <content>launch.swf</content>
+        <visible>true</visible>
+        <aspectRatio>landscape</aspectRatio>
+        <autoOrients>true</autoOrients>
+        <fullScreen>true</fullScreen>
+        <renderMode>gpu</renderMode>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+    </initialWindow>
+
+    <supportedProfiles>extendedMobileDevice mobileDevice</supportedProfiles>
+
+    <icon>
+        <image36x36>icon/36x36.png</image36x36>
+        <image48x48>icon/48x48.png</image48x48>
+        <image57x57>icon/57x57.png</image57x57>
+        <image60x60>icon/60x60.png</image60x60>
+        <image72x72>icon/72x72.png</image72x72>
+        <image76x76>icon/76x76.png</image76x76>
+        <image80x80>icon/80x80.png</image80x80>
+        <image87x87>icon/87x87.png</image87x87>
+        <image96x96>icon/96x96.png</image96x96>
+        <image114x114>icon/114x114.png</image114x114>
+        <image120x120>icon/120x120.png</image120x120>
+        <image144x144>icon/144x144.png</image144x144>
+        <image152x152>icon/152x152.png</image152x152>
+        <image167x167>icon/167x167.png</image167x167>
+        <image180x180>icon/180x180.png</image180x180>
+        <image512x512>icon/512x512.png</image512x512>
+        <image1024x1024>icon/1024x1024.png</image1024x1024>
+    </icon>
+
+    <iPhone>
+        <requestedDisplayResolution>high</requestedDisplayResolution>
+        <InfoAdditions><![CDATA[
+            <key>UIDeviceFamily</key>
+            <array>
+                <string>1</string>
+                <string>2</string>
+            </array>
+            <key>MinimumOSVersion</key>
+            <string>13.0</string>
+            <key>UIRequiresFullScreen</key>
+            <true/>
+            <key>UIStatusBarHidden</key>
+            <true/>
+            <key>UIViewControllerBasedStatusBarAppearance</key>
+            <false/>
+            <key>UILaunchStoryboardName</key>
+            <string>LaunchScreen</string>
+            <key>CADisableMinimumFrameDurationOnPhone</key>
+            <true/>
+            <key>UIWhitePointAdaptivityStyle</key>
+            <string>UIWhitePointAdaptivityStyleGame</string>
+            <key>ITSAppUsesNonExemptEncryption</key>
+            <false/>
+            <key>UIFileSharingEnabled</key>
+            <true/>
+            <key>LSSupportsOpeningDocumentsInPlace</key>
+            <true/>
+        ]]></InfoAdditions>
+    </iPhone>
+</application>
