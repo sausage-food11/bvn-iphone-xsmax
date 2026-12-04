@@ -40,7 +40,7 @@ jobs:
     env:
       AIR_VERSION: "51.0.1.1"
       AIR_SHORT: "51.0"
-      FLEX_SDK_DIR: "${{ runner.temp }}/flex4.16.1-air51.0.1.1"
+      FLEX_SDK_DIR: "/tmp/flex4.16.1-air51.0.1.1"
 
     steps:
       - name: 1. Tải bộ Kit iOS Overlay từ kho GitHub của bạn
