@@ -1,0 +1,232 @@
+name: Build Bleach vs Naruto iOS IPA (iPhone XS Max)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bvn_tag:
+        description: "Tag phiên bản gốc 5DPLAY (khuyên dùng 3.7.0.0.12032026_alpha)"
+        required: true
+        default: "3.7.0.0.12032026_alpha"
+        type: string
+      ipa_target:
+        description: "Chế độ đóng gói IPA (ipa-test-interpreter: nhanh nhất & tương thích 100% SWF nhân vật)"
+        required: true
+        default: "ipa-test-interpreter"
+        type: choice
+        options:
+          - ipa-test-interpreter
+          - ipa-debug-interpreter
+          - ipa-ad-hoc
+      allow_placeholder_ui:
+        description: "Cho phép tạo SWF giữ chỗ nếu bạn chưa bỏ APK/ZIP giao diện gốc vào thư mục prebuilt/"
+        required: true
+        default: true
+        type: boolean
+      prebuilt_assets_url:
+        description: "(Tùy chọn) Link tải trực tiếp gói .zip/.apk chứa assets/ui/*.swf & effect.swf nếu không upload vào prebuilt/"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    name: Build Unsigned/Dummy-Signed IPA cho iPhone XS Max
+    runs-on: macos-14
+    timeout-minutes: 35
+
+    env:
+      AIR_VERSION: "51.0.1.1"
+      AIR_SHORT: "51.0"
+      FLEX_SDK_DIR: "${{ runner.temp }}/flex4.16.1-air51.0.1.1"
+
+    steps:
+      - name: 1. Tải bộ Kit iOS Overlay từ kho GitHub của bạn
+        uses: actions/checkout@v4
+        with:
+          path: kit
+
+      - name: 2. Cài đặt Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: 3. Khôi phục Cache Flex 4.16.1 + Harman AIR SDK 51.0.1.1
+        id: cache-sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FLEX_SDK_DIR }}
+          key: flex4.16.1-harman-air-${{ env.AIR_VERSION }}-macos-v1
+
+      - name: 4. Tải & gộp Apache Flex 4.16.1 + Harman AIR SDK (chỉ chạy lần đầu ~2 phút)
+        if: steps.cache-sdk.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$FLEX_SDK_DIR"
+          echo "Đang tải Apache Flex 4.16.1..."
+          curl -fL --retry 3 "https://archive.apache.org/dist/flex/4.16.1/binaries/apache-flex-sdk-4.16.1-bin.tar.gz" -o /tmp/flex.tar.gz
+          tar -xzf /tmp/flex.tar.gz -C "$FLEX_SDK_DIR" --strip-components=1
+
+          echo "Đang tải Harman AIR SDK ${AIR_VERSION} cho macOS..."
+          if ! curl -fL --retry 3 "https://airsdk.wxlift.com/api/versions/${AIR_VERSION}/sdks/AIRSDK_Flex_MacOS.zip?license=accepted" -o "$FLEX_SDK_DIR/AIRSDK_Flex_MacOS.zip"; then
+            curl -fL --retry 3 "https://airsdk.harman.com/api/versions/${AIR_VERSION}/sdks/AIRSDK_Flex_MacOS.zip?license=accepted" -o "$FLEX_SDK_DIR/AIRSDK_Flex_MacOS.zip"
+          fi
+
+          # Giải nén đè Harman AIR SDK 51.0.1.1 lên Apache Flex 4.16.1 & cấu hình air-config.xml chuẩn cho macOS 14+
+          # (Tránh lỗi hdiutil -hfs bị Apple gỡ bỏ trên macOS Sonoma 14+ và lỗi xattr quarantine khi tải bằng curl)
+          cd "$FLEX_SDK_DIR"
+          unzip -oq AIRSDK_Flex_MacOS.zip
+          rm -f AIRSDK_Flex_MacOS.zip
+
+          python3 - << 'CFGEOF'
+          import os, glob, shutil
+          sdk = os.environ["FLEX_SDK_DIR"]
+          pg_src = os.path.join(sdk, "frameworks", "libs", "player", "32.0", "playerglobal.swc")
+          if os.path.exists(pg_src):
+              for ver in ("51.0", "11.1"):
+                  dst_dir = os.path.join(sdk, "frameworks", "libs", "player", ver)
+                  os.makedirs(dst_dir, exist_ok=True)
+                  shutil.copyfile(pg_src, os.path.join(dst_dir, "playerglobal.swc"))
+
+          tpl_dir = os.path.join(sdk, "ide", "flashbuilder", "config")
+          fw_dir = os.path.join(sdk, "frameworks")
+          for cfg_name in ("flex-config.xml", "air-config.xml", "airmobile-config.xml"):
+              tpl = os.path.join(tpl_dir, cfg_name)
+              dst = os.path.join(fw_dir, cfg_name)
+              src_file = tpl if os.path.exists(tpl) else dst
+              if os.path.exists(src_file):
+                  txt = open(src_file, "r", encoding="utf-8").read()
+                  txt = txt.replace("{targetPlayerMajorVersion}.{targetPlayerMinorVersion}", "51.0")
+                  txt = txt.replace("{targetPlayerMajorVersion}", "51")
+                  txt = txt.replace("{targetPlayerMinorVersion}", "0")
+                  txt = txt.replace("{swfVersion}", "37")
+                  txt = txt.replace("{airHome}/frameworks/libs", "libs")
+                  txt = txt.replace("{airHome}/frameworks", ".")
+                  txt = txt.replace("{locale}", "en_US")
+                  open(dst, "w", encoding="utf-8").write(txt)
+          print("Đã đồng bộ playerglobal.swc & air-config.xml cho Harman AIR 51.0!")
+          CFGEOF
+
+          chmod -R +x "$FLEX_SDK_DIR/bin"
+
+      - name: 5. Tải source gốc BleachVsNaruto + Submodules + TagAssets từ 5DPLAY
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.bvn_tag }}"
+          echo "Đang clone BleachVsNaruto (${TAG})..."
+          git clone --branch "$TAG" --depth 1 https://github.com/5DPLAY-Game-Studio/BleachVsNaruto.git bvn_src
+          cd bvn_src
+          git submodule update --init --depth 1 LIB_KyoLib LIB_Other
+
+          # Sửa lỗi biên dịch CORE_Utils/GithubUtils.as [Embed] yêu cầu .git/refs/heads/master & develop
+          mkdir -p .git/refs/heads
+          HEAD_SHA=$(git rev-parse HEAD)
+          echo "$HEAD_SHA" > .git/refs/heads/master
+          echo "$HEAD_SHA" > .git/refs/heads/develop
+          cd ..
+
+          echo "Đang clone BleachVsNaruto_TagAssets (${TAG})..."
+          git clone --branch "$TAG" --depth 1 https://github.com/5DPLAY-Game-Studio/BleachVsNaruto_TagAssets.git tag_assets
+          rsync -a tag_assets/shared/ bvn_src/shared/
+
+      - name: 6. Áp dụng bản vá iPhone XS Max (Safe Area, 60fps, Offline Save, Sửa nút Back, LaunchScreen)
+        run: |
+          set -euo pipefail
+          rsync -av kit/ios_overlay/ bvn_src/
+
+          mkdir -p kit/prebuilt
+          if [ -n "${{ inputs.prebuilt_assets_url }}" ]; then
+            echo "Đang tải gói tài nguyên bổ sung từ URL..."
+            curl -fL --retry 3 "${{ inputs.prebuilt_assets_url }}" -o kit/prebuilt/downloaded_assets.zip
+          fi
+
+          python3 kit/tools/ios/prepare_flashsrc_assets.py \
+            "$FLEX_SDK_DIR" \
+            "bvn_src" \
+            "kit/prebuilt" \
+            "${{ inputs.allow_placeholder_ui }}"
+
+          python3 kit/tools/ios/gen_ios_icons_and_launch.py "bvn_src"
+
+      - name: 7. Đồng bộ tài nguyên Offline & Biên dịch chuỗi thư viện AS3 -> launch.swf
+        run: |
+          set -euo pipefail
+          cd bvn_src
+          mkdir -p shared/_tmp/mob/assets out/production/{LIB_Other,LIB_KyoLib,CORE_Shared,CORE_KernelLogic,CORE_Utils,SHELL_Mob}
+          rsync -a shared/assets/assets/ shared/_tmp/mob/assets/
+
+          SDK_EXT="$(pwd)/tools/script/conf/sdk-external.xml"
+          COMPC="$FLEX_SDK_DIR/bin/compc"
+          AMXMLC="$FLEX_SDK_DIR/bin/amxmlc"
+
+          for MOD in LIB_Other LIB_KyoLib CORE_Shared CORE_KernelLogic CORE_Utils; do
+            echo "=== Compiling $MOD.swc ==="
+            (
+              cd "$MOD"
+              "$COMPC" +configname=air \
+                -load-config+="$SDK_EXT" \
+                -load-config+="flex-config.xml"
+            )
+          done
+
+          echo "=== Compiling SHELL_Mob/launch.swf ==="
+          (
+            cd SHELL_Mob
+            "$AMXMLC" -load-config+="flex-config.xml" "src/launch.as"
+          )
+          ls -lh out/production/SHELL_Mob/launch.swf
+
+      - name: 8. Đóng gói IPA cho iPhone XS Max (Không dùng Apple ID người dùng)
+        run: |
+          set -euo pipefail
+          bash kit/tools/ios/gen_dummy_ios_sign.sh /tmp/bvn_dummy_sign "net.play5d.game.bvn.ios.xsmax"
+
+          cd bvn_src/out/production/SHELL_Mob
+          ADT="$FLEX_SDK_DIR/bin/adt"
+          APP_XML="$(pwd)/../../../SHELL_Mob/src/launch-ios-app.xml"
+          DRAWABLE_DIR="$(pwd)/../../../SHELL_Mob/drawable"
+          MOB_TMP="$(pwd)/../../../shared/_tmp/mob"
+
+          echo "=== Packaging BleachVsNaruto-iPhoneXSMax.ipa (${{ inputs.ipa_target }}) ==="
+          set +e
+          "$ADT" -package \
+            -target "${{ inputs.ipa_target }}" \
+            -storetype pkcs12 \
+            -keystore /tmp/bvn_dummy_sign/dummy.p12 \
+            -storepass 123456 \
+            -provisioning-profile /tmp/bvn_dummy_sign/dummy.mobileprovision \
+            BleachVsNaruto-iPhoneXSMax.ipa \
+            "$APP_XML" \
+            launch.swf \
+            -C "$DRAWABLE_DIR" . \
+            -C "$MOB_TMP" .
+          ADT_CODE=$?
+          set -e
+
+          if [ "$ADT_CODE" -ne 0 ]; then
+            echo "ADT trả về mã $ADT_CODE với dummy mobileprovision; đang thử chế độ simulator/repack dự phòng..."
+            "$ADT" -package \
+              -target ipa-test-interpreter-simulator \
+              -storetype pkcs12 \
+              -keystore /tmp/bvn_dummy_sign/dummy.p12 \
+              -storepass 123456 \
+              BleachVsNaruto-Simulator-Check.ipa \
+              "$APP_XML" \
+              launch.swf \
+              -C "$DRAWABLE_DIR" . \
+              -C "$MOB_TMP" .
+            echo "::warning::Harman ADT yêu cầu file .mobileprovision do Apple cấp khi đóng gói ARM64 thiết bị thật. Xem Hướng dẫn mục Khắc phục lỗi ADT để tạo file .mobileprovision trắng miễn phí bằng Xcode nếu cần."
+            exit 1
+          fi
+
+          ls -lh BleachVsNaruto-iPhoneXSMax.ipa
+
+      - name: 9. Xuất file BleachVsNaruto-iPhoneXSMax.ipa lên mục Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: BleachVsNaruto-iPhoneXSMax-IPA
+          path: bvn_src/out/production/SHELL_Mob/*.ipa
+          retention-days: 14
